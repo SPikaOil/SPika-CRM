@@ -43,6 +43,15 @@ export interface FlowMoment {
   orders: number
   /** Bottles sold that day. See `soldBottles` for what counts as one. */
   bottles: number
+  /**
+   * Days since the previous buying moment. Null on the first one, which has
+   * nothing before it.
+   *
+   * It lives on the moment itself so the three charts on the customer tab can
+   * share one row of bars: bar seven is the same order in all three, and the
+   * gap sits under the order it came before.
+   */
+  gapBefore: number | null
 }
 
 export type ProductTrend = 'up' | 'down' | 'flat' | 'stopped' | 'new'
@@ -86,6 +95,21 @@ export interface OrderFlow {
   trendPct: number | null
   /** Average bottles per buying moment. Null when they have never ordered. */
   averageBottles: number | null
+  /**
+   * Average days between two orders, over EVERY gap this customer has.
+   *
+   * Her request of 2026-12-02: "wat wel bij info erbij moet Ave days between
+   * orders". Deliberately not the same figure as `rhythm.medianInterval`, which
+   * is a median over the last six gaps and is what predicts the next order and
+   * what the dashboard calls a customer quiet on. Two different questions: this
+   * one says what this customer is like, that one says what to expect next.
+   */
+  averageInterval: number | null
+  /**
+   * The longest gap they have ever left. It is what tells you whether 38 days
+   * is alarming for THIS customer or an ordinary Tuesday.
+   */
+  longestInterval: number | null
   /** Everything they have ever ordered, biggest first. */
   products: ProductFlow[]
   /** Total value of everything, in XCG. */
@@ -188,7 +212,22 @@ export function computeOrderFlow(orders: FlowOrder[] | undefined | null): OrderF
   }
   const moments: FlowMoment[] = [...byDay.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, v]) => ({ date, amount: +v.amount.toFixed(2), orders: v.orders, bottles: v.bottles }))
+    .map(([date, v], i, all) => ({
+      date,
+      amount: +v.amount.toFixed(2),
+      orders: v.orders,
+      bottles: v.bottles,
+      gapBefore: i === 0 ? null : daysBetween(all[i - 1][0], date),
+    }))
+
+  // Every gap, not the last six: the average and the longest are facts about
+  // the whole history, and cutting them off at six would make a customer who
+  // once disappeared for three months look steady.
+  const gaps = moments.map(m => m.gapBefore).filter((n): n is number => n != null)
+  const averageInterval = gaps.length
+    ? Math.round(gaps.reduce((s, v) => s + v, 0) / gaps.length)
+    : null
+  const longestInterval = gaps.length ? Math.max(...gaps) : null
 
   const amounts = moments.map(m => m.amount)
   const lifetimeValue = +amounts.reduce((s, v) => s + v, 0).toFixed(2)
@@ -272,6 +311,8 @@ export function computeOrderFlow(orders: FlowOrder[] | undefined | null): OrderF
     trend,
     trendPct,
     averageBottles,
+    averageInterval,
+    longestInterval,
     products,
     lifetimeValue,
     lifetimeBottles,

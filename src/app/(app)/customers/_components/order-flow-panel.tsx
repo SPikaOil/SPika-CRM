@@ -3,7 +3,7 @@
 import { TrendingUp, TrendingDown, Minus, CalendarClock, Package } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import type { FlowMoment, OrderFlow, ProductTrend } from '@/lib/order-flow'
+import type { OrderFlow, ProductTrend } from '@/lib/order-flow'
 
 /**
  * Order flow for one customer: when they buy, for how much, and what.
@@ -46,55 +46,103 @@ const TREND_STYLE: Record<ProductTrend, { pill: string; label: string }> = {
   new:     { pill: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',     label: 'New' },
 }
 
-/**
- * The value of every order, as bars. One thing only.
- *
- * The bars do NOT start at zero, and the chart says so underneath. Starting
- * at zero is the honest default for a single figure, but here it hides the
- * whole point: thirteen orders between 615 and 653 all reach the same height
- * and the chart may as well not be there. The floor sits a little under the
- * smallest order, and both ends of the scale are printed beside it so nobody
- * reads a difference that is bigger than it is.
- */
-function OrderChart({ moments }: { moments: FlowMoment[] }) {
-  if (moments.length === 0) return null
+/** One bar. A null value is a slot with nothing in it, not a zero. */
+interface Bar {
+  key: string
+  value: number | null
+  /** What the mouse says about this bar. */
+  title: string
+  /** The open gap: still running, so it is drawn apart from the finished ones. */
+  open?: boolean
+}
 
-  const values = moments.map(m => m.amount)
-  const top = Math.max(...values)
-  const low = Math.min(...values)
-  const span = top - low
-  // All orders the same size: then zero is the only honest floor, and flat
-  // bars are the true picture.
-  const floor = span === 0 ? 0 : Math.max(0, low - span * 0.4)
-  const height = (v: number) => Math.max(3, ((v - floor) / (top - floor || 1)) * 96)
+/**
+ * One chart, one thing, counted from zero.
+ *
+ * Her verdict of 2026-12-02 on the single chart that used to be here: "de
+ * grafieken slaan nergens op". It drew the value of every order on a scale
+ * that began just under the smallest one, so at a supermarket ordering the
+ * same thing every fortnight, fourteen orders of XCG 652 and one of XCG 615
+ * came out as fourteen full bars and one half-height bar. A difference of
+ * 5.7% drawn as a collapse.
+ *
+ * So the floor is zero, always. A customer whose orders really are identical
+ * gets a flat row of bars — which is the truth about them — and the chart that
+ * does move is the one worth reading.
+ *
+ * The three charts share one row of moments, so bar seven is the same order in
+ * every one of them. The first order has no gap before it, and that slot stays
+ * empty instead of shifting the whole row by one.
+ */
+function FlowChart({
+  title, bars, average, averageNote, format, firstLabel, lastLabel,
+}: {
+  title: string
+  bars: Bar[]
+  average: number | null
+  averageNote: string | null
+  format: (n: number) => string
+  firstLabel: string
+  lastLabel: string
+}) {
+  const values = bars.map(b => b.value).filter((n): n is number => n != null)
+  if (values.length === 0) return null
+
+  const top = Math.max(...values, average ?? 0)
+  const height = (v: number) => Math.max(2, (v / (top || 1)) * 96)
 
   return (
     <div className="pb-1">
+      <p className="text-xs font-medium pb-1">{title}</p>
       <div className="flex gap-2">
-        {/* The scale, so the height of a bar means something. */}
+        {/* The scale. Zero at the bottom, so a bar twice as tall really is
+            twice as much. */}
         <div className="flex flex-col justify-between text-[10px] text-muted-foreground shrink-0 h-[96px] text-right w-12">
           <span>{Math.round(top).toLocaleString('en')}</span>
-          <span>{Math.round(floor).toLocaleString('en')}</span>
+          <span>0</span>
         </div>
-        <div className="flex items-end gap-1.5 h-[96px] flex-1 overflow-x-auto border-l border-b pl-1.5">
-          {moments.map(m => (
+        <div className="relative flex items-end gap-1.5 h-[96px] flex-1 overflow-x-auto border-l border-b pl-1.5">
+          {/* What normal looks like for this customer, so a bar can be read
+              against it without doing arithmetic. */}
+          {average != null && average > 0 && (
             <div
-              key={m.date}
-              className="bg-red-500/80 rounded-t min-w-[14px] flex-1 hover:bg-red-600"
-              style={{ height: `${height(m.amount)}px` }}
-              title={`${fmtDay(m.date)} — ${fmtMoney(m.amount)} — ${m.bottles} bottles`}
+              className="absolute left-0 right-0 border-t border-dashed border-muted-foreground/60 pointer-events-none"
+              style={{ bottom: `${height(average)}px` }}
             />
+          )}
+          {/* The slot is capped as well as floored: with fifteen orders a bar
+              is about thirty pixels and the cap never bites, but a customer
+              with one order would otherwise get a single bar the width of the
+              whole card, which reads as a wall rather than as one order. */}
+          {bars.map(b => (
+            <div
+              key={b.key}
+              className="min-w-[14px] max-w-[40px] flex-1 h-full flex items-end"
+              title={b.title}
+            >
+              {b.value == null ? null : (
+                <div
+                  className={`w-full rounded-t ${
+                    b.open
+                      ? average != null && b.value > average
+                        ? 'bg-amber-500/80'
+                        : 'bg-muted-foreground/40'
+                      : 'bg-red-500/80 hover:bg-red-600'
+                  }`}
+                  style={{ height: `${height(b.value)}px` }}
+                />
+              )}
+            </div>
           ))}
         </div>
       </div>
       <div className="flex justify-between text-[10px] text-muted-foreground pl-14 pt-0.5">
-        <span>{fmtShort(moments[0].date)}</span>
-        <span>{fmtShort(moments[moments.length - 1].date)}</span>
+        <span>{firstLabel}</span>
+        <span>{lastLabel}</span>
       </div>
-      {floor > 0 && (
+      {average != null && (
         <p className="text-[10px] text-muted-foreground pt-0.5">
-          Value in XCG. The scale starts at {Math.round(floor).toLocaleString('en')}, not at zero, so the
-          difference between orders is visible.
+          Dotted line: {format(average)} on average{averageNote ? `. ${averageNote}` : ''}
         </p>
       )}
     </div>
@@ -146,10 +194,58 @@ export function OrderFlowPanel({ flow }: { flow: OrderFlow }) {
   // Newest first: the order you placed yesterday is the one you are looking for.
   const newestFirst = [...flow.moments].reverse()
 
+  // How many finished gaps there are. One order means none, and the boxes say
+  // that rather than printing a dash and leaving you guessing why.
+  const gapCount = flow.moments.filter(m => m.gapBefore != null).length
+
+  /**
+   * The bars, shared by all three charts.
+   *
+   * The gap chart gets one extra bar on the end: the gap that is still open,
+   * counted from the last order to today. Without it the chart only ever shows
+   * history, and a customer who has gone quiet looks exactly like one who is
+   * on time — the quiet shows up in the space AFTER the last bar, where there
+   * is nothing to see.
+   */
+  const gapBars: Bar[] = flow.moments.map(m => ({
+    key: m.date,
+    value: m.gapBefore,
+    title:
+      m.gapBefore == null
+        ? `${fmtDay(m.date)} — first order`
+        : `${fmtDay(m.date)} — ${m.gapBefore} days after the one before`,
+  }))
+  if (sinceLast != null && flow.moments.length > 0) {
+    gapBars.push({
+      key: 'open',
+      value: sinceLast,
+      open: true,
+      title: `${sinceLast} days since the last order, still running`,
+    })
+  }
+
+  const bottleBars: Bar[] = flow.moments.map(m => ({
+    key: m.date,
+    value: m.bottles,
+    title: `${fmtDay(m.date)} — ${m.bottles} bottles`,
+  }))
+
+  const valueBars: Bar[] = flow.moments.map(m => ({
+    key: m.date,
+    value: m.amount,
+    title: `${fmtDay(m.date)} — ${fmtMoney(m.amount)}`,
+  }))
+
+  const firstLabel = flow.moments.length ? fmtShort(flow.moments[0].date) : ''
+  const lastLabel = flow.moments.length ? fmtShort(flow.moments[flow.moments.length - 1].date) : ''
+
   return (
     <div className="space-y-2">
-      {/* ── Six boxes, one number each ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      {/* ── Eight boxes, one number each ──
+          Her choice of 2026-12-02: two rows of four rather than seven boxes
+          squeezed into one row. The top row is WHEN they order, the bottom row
+          is HOW MUCH, so the two questions do not sit mixed together. */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <Box
           label="Last order"
           value={rhythm.lastOrderDate ? fmtDay(rhythm.lastOrderDate) : '—'}
@@ -163,6 +259,34 @@ export function OrderFlowPanel({ flow }: { flow: OrderFlow }) {
             !flow.nextExpected || due == null
               ? undefined
               : due < 0 ? `${Math.abs(due)} days overdue` : due === 0 ? 'today' : `in ${due} days`
+          }
+        />
+        {/* Her request of 2026-12-02. The AVERAGE over every gap — not the
+            median over the last six that predicts the box beside it. Two
+            different questions, so two different numbers. */}
+        <Box
+          label="Ave days between orders"
+          value={flow.averageInterval != null ? `${flow.averageInterval} days` : '—'}
+          sub={
+            gapCount > 0
+              ? `over ${gapCount} gap${gapCount === 1 ? '' : 's'}`
+              : 'only one order so far'
+          }
+        />
+        <Box
+          label="Longest gap ever"
+          value={flow.longestInterval != null ? `${flow.longestInterval} days` : '—'}
+          sub={
+            flow.longestInterval != null && sinceLast != null
+              ? sinceLast > flow.longestInterval
+                ? 'the current gap is longer'
+                : 'what quiet looks like here'
+              : undefined
+          }
+          tone={
+            flow.longestInterval != null && sinceLast != null && sinceLast > flow.longestInterval
+              ? 'text-red-600'
+              : ''
           }
         />
         <Box
@@ -202,25 +326,60 @@ export function OrderFlowPanel({ flow }: { flow: OrderFlow }) {
         </p>
       )}
 
-      {/* ── Every order: the picture, then the figures ──
-          The first attempt put everything on the bars at once — value above,
-          bottles below, date under that, in 9px type. Her verdict of
-          2026-11-08: "dit is echt slecht", and then: "grafieken overzichtelijk
-          ... niet per maand alle info erop plaatsen".
+      {/* ── Every order: three pictures, then the figures ──
+          One chart per question, her instruction of 2026-12-02: days between
+          orders, bottles per order, value per order. Each carries ONE thing and
+          carries it big — the rule from 2026-11-08 that a chart with
+          everything on it is "echt slecht" still holds, there are simply three
+          of them now.
 
-          So the chart carries ONE thing, the value, and carries it big. The
-          bottles and the exact amounts are in the list underneath, where
-          numbers belong. */}
+          Stacked and full width on purpose. Side by side would put fifteen
+          bars in a third of the screen and send the row off the edge. */}
       <Card size="sm" className="py-0">
         <CardHeader className="pt-2 pb-1">
           <CardTitle className="text-sm">Every order</CardTitle>
         </CardHeader>
-        <CardContent className="pb-2.5">
-          <OrderChart moments={flow.moments} />
+        <CardContent className="pb-2.5 space-y-3">
+          <FlowChart
+            title="Days between orders"
+            bars={gapBars}
+            average={flow.averageInterval}
+            averageNote={
+              sinceLast != null && flow.averageInterval != null && sinceLast > flow.averageInterval
+                ? `The last bar is the gap running now: ${sinceLast} days and counting.`
+                : 'The last bar is the gap running now.'
+            }
+            format={n => `${Math.round(n)} days`}
+            firstLabel={firstLabel}
+            lastLabel="now"
+          />
+          <FlowChart
+            title="Bottles per order"
+            bars={bottleBars}
+            average={flow.averageBottles}
+            averageNote={null}
+            format={n => `${Math.round(n)} bottles`}
+            firstLabel={firstLabel}
+            lastLabel={lastLabel}
+          />
+          <FlowChart
+            title="Value per order"
+            bars={valueBars}
+            average={flow.averageAmount}
+            averageNote={null}
+            format={fmtMoneyShort}
+            firstLabel={firstLabel}
+            lastLabel={lastLabel}
+          />
+          {/* The fourth column has to come out of the other three, or the date
+              is cut off on a phone — "Nov 25, ..." tells nobody anything. Value
+              and bottles had the slack: a five-figure amount still fits in w-20
+              and a bottle count in w-12. Nothing here truncates at 375px. */}
           <div className="flex items-center gap-2 px-1 pb-1 text-[10px] text-muted-foreground border-b">
             <span className="flex-1">Date</span>
-            <span className="w-24 text-right">Value</span>
-            <span className="w-20 text-right">Bottles</span>
+            <span className="w-12 text-right">Days</span>
+            <span className="w-20 text-right">Value</span>
+            <span className="w-12 text-right">Bottles</span>
           </div>
           {/* Eight rows fit without scrolling; a long history scrolls inside
               this box rather than pushing the rest of the tab off screen. */}
@@ -234,10 +393,16 @@ export function OrderFlowPanel({ flow }: { flow: OrderFlow }) {
                   {fmtDay(m.date)}
                   {m.orders > 1 && <span className="ml-1">({m.orders} orders)</span>}
                 </span>
-                <span className="w-24 text-right text-sm font-medium tabular-nums">
+                {/* The gap chart in figures. Her request of 2026-12-02, so the
+                    bars can be read as numbers too. Em dash on the first order:
+                    there is nothing before it to count from. */}
+                <span className="w-12 text-right text-sm tabular-nums text-muted-foreground">
+                  {m.gapBefore == null ? '—' : m.gapBefore}
+                </span>
+                <span className="w-20 text-right text-sm font-medium tabular-nums">
                   {fmtMoneyShort(m.amount)}
                 </span>
-                <span className="w-20 text-right text-sm tabular-nums">{m.bottles}</span>
+                <span className="w-12 text-right text-sm tabular-nums">{m.bottles}</span>
               </div>
             ))}
           </div>
