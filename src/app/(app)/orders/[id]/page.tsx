@@ -31,6 +31,7 @@ import { SPIKA_PRODUCTS } from '@/lib/products'
 import { getNextCashOrderNumber, getNextOrderNumber, getCreditNoteNumber } from '@/lib/order-number'
 import { formatCurrency, formatTht, thtToMonthInput, monthInputToTht, currentMonthInput, deliveryDateFloor } from '@/lib/utils'
 import { isExportCustomer } from '@/lib/country'
+import { isPosLine } from '@/lib/pos'
 import { storagePath } from '@/lib/storage'
 import { BatchSelect } from '@/components/batch-select'
 import { useOrderPicks, useSetOrderPick, useOrderLoadPicks } from '@/hooks/use-batches'
@@ -1727,7 +1728,13 @@ async function handleUploadSigned(e: React.ChangeEvent<HTMLInputElement>) {
                           packing list and the commercial invoice.
                           Choosing the batch now stamps it. Nothing to type, and
                           nothing to disagree with. */}
-                      {item.qty > 0 && (
+                      {/* POS material has no best before. Her instruction of
+                          2026-11-30: "POS materiaal heeft geen verval datum".
+                          A stand is not food, so the field asked a question
+                          that has no answer — and on the delivery screen the
+                          same missing answer kept the start button switched
+                          off. */}
+                      {item.qty > 0 && !isPosLine(item) && (
                         hasBatch(item.sku) ? (
                           // A batch is chosen, so the batch has the last word and
                           // there is nothing to type.
@@ -1779,7 +1786,9 @@ async function handleUploadSigned(e: React.ChangeEvent<HTMLInputElement>) {
                           leaves Curaçao on a TRANSPORT, and the batch is chosen
                           there, on the load. Offering it here as well would
                           take the same bottles off the shelf twice. */}
-                      {isAdmin && item.qty > 0 && !isExportOrder && (
+                      {/* And no batch either, same instruction: a stand does
+                          not come off a partij of bottles. */}
+                      {isAdmin && item.qty > 0 && !isExportOrder && !isPosLine(item) && (
                         <div className="flex items-center gap-1.5 mt-1">
                           <span className={`text-xs ${picks[item.sku] ? 'text-muted-foreground' : 'text-red-600 font-medium'}`}>Batch</span>
                           <BatchSelect
@@ -1793,7 +1802,7 @@ async function handleUploadSigned(e: React.ChangeEvent<HTMLInputElement>) {
                           />
                         </div>
                       )}
-                      {isAdmin && item.qty > 0 && isExportOrder && (
+                      {isAdmin && item.qty > 0 && isExportOrder && !isPosLine(item) && (
                         <p className="text-xs text-muted-foreground mt-1">
                           Batch is chosen on the transport — that is where these
                           bottles leave Curaçao.

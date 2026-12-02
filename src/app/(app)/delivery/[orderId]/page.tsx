@@ -39,7 +39,7 @@ import { Badge } from '@/components/ui/badge'
 import { useAuth } from '@/contexts/auth-context'
 import { PosPicker } from '@/components/pos-register'
 import { useCustomerPosItems } from '@/hooks/use-pos-items'
-import { posOrderLineFor } from '@/lib/pos'
+import { posOrderLineFor, isPosLine } from '@/lib/pos'
 import { openPackingSlip } from '@/lib/packing-slip'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
@@ -230,10 +230,24 @@ export default function DeliveryPage({
     })
   }
 
-  // Items that are actually being delivered (positive qty, no returns) — each
-  // needs a THT date before the delivery may start.
+  // Items that are actually being delivered (positive qty, no returns).
   const deliveryItems = ((order?.items as any[]) ?? []).filter(i => (i.qty ?? 0) > 0 && !String(i.sku).includes('return'))
-  const missingTht = deliveryItems.some(i => !i.tht_date)
+
+  /**
+   * The ones that need a best before before the run may start.
+   *
+   * POS material is left out. Her instruction of 2026-11-30: "POS materiaal
+   * heeft geen verval datum". A stand is not food, so the field had no answer
+   * to give — and because every line without a date counted, the one line that
+   * can never have one kept the start button switched off.
+   *
+   * It stays inside `deliveryItems` on purpose: the stand does ride along, gets
+   * handed over and counted like everything else. Only the date is not asked of
+   * it. Filtering it out of the list itself would have taken the stand off the
+   * run altogether.
+   */
+  const thtItems = deliveryItems.filter(i => !isPosLine(i))
+  const missingTht = thtItems.some(i => !i.tht_date)
 
   /**
    * The run this screen is about.
@@ -814,13 +828,16 @@ export default function DeliveryPage({
                 </div>
               )}
 
-              {/* THT check — required before the delivery may start */}
+              {/* THT check — required before the delivery may start.
+                  Hidden altogether on a run that carries nothing but POS
+                  material: there would be no row in it to fill in. */}
+              {thtItems.length > 0 && (
               <div className={`rounded-lg border p-3 space-y-2 ${missingTht ? 'border-red-300 bg-red-50 dark:bg-red-950/20' : 'border-green-200 bg-green-50/50 dark:bg-green-950/20'}`}>
                 <p className={`text-sm font-semibold flex items-center gap-1.5 ${missingTht ? 'text-red-700 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>
                   <Calendar className="h-4 w-4" />
                   {missingTht ? 'Fill in the best before date before starting' : 'Best before confirmed'}
                 </p>
-                {deliveryItems.map((item: any) => (
+                {thtItems.map((item: any) => (
                   <div key={item.sku} className="flex items-center justify-between gap-2">
                     <span className="text-sm truncate">{item.name}</span>
                     <Input
@@ -833,6 +850,7 @@ export default function DeliveryPage({
                   </div>
                 ))}
               </div>
+              )}
 
               {/* What goes out in THIS run. Pre-filled with everything still
                   open, so a normal one-off delivery needs no thought at all. */}
